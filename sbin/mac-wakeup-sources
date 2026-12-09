@@ -1,0 +1,6 @@
+#!/bin/sh
+# Disable wakeup from Wi-Fi (ARPT, 03:00.0) and the USB/Thunderbolt controllers (XHC1/2/3):
+# sources of spurious wakeups. Lid (LID0) and keyboard (SPIT) stay enabled.
+for d in 0000:03:00.0 0000:07:00.0 0000:7d:00.0 0000:00:14.0; do
+  echo disabled > /sys/bus/pci/devices/$d/power/wakeup 2>/dev/null
+done

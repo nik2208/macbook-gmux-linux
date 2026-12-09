@@ -1,0 +1,8 @@
+{
+  "uuid": "radeon-switch@nik2208",
+  "name": "Radeon Switch",
+  "description": "Dual-GPU MacBook Pro (apple-gmux): hot power the Radeon on/off and choose the GPU that drives the panel",
+  "version": "0.1",
+  "max-instances": 1,
+  "url": "https://github.com/nik2208/macbook-gmux-linux"
+}

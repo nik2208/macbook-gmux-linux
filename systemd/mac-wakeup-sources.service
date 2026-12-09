@@ -1,0 +1,11 @@
+[Unit]
+Description=Disable spurious wakeup sources (Wi-Fi, USB/Thunderbolt)
+After=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mac-wakeup-sources
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

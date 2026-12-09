@@ -1,0 +1,52 @@
+#!/bin/bash
+# radeon — control the AMD dGPU of a dual-GPU MacBook Pro (apple-gmux) from Linux.
+#
+#   radeon status              off | on | display | powered   (one word, for scripts)
+#   radeon on                  power the dGPU on as a compute device (panel stays on the iGPU)
+#   radeon off                 unbind it and cut its power through the gmux
+#   radeon display             which GPU drives the panel now / after the next boot
+#   radeon display intel|radeon  choose the panel GPU for the next boot (reboot needed)
+#
+# Hot on/off does NOT use vga_switcheroo ON/OFF: on these Macs amdgpu cannot resume a GPU whose
+# power was cut ("SMU load firmware failed", -22). radeon-replug removes the PCI device, cuts power
+# through the gmux, and on power-up rescans the bridge so amdgpu probes (and POSTs) from scratch.
+set -u
+R=/dev/dri/by-path/pci-0000:01:00.0-render
+G=/sys/kernel/debug/apple_gmux
+S=/sys/kernel/debug/vgaswitcheroo/switch
+NV=/sys/firmware/efi/efivars/gpu-power-prefs-fa4ce28d-b62f-4c99-9cc3-6815686e30f9
+XCONF=/etc/X11/xorg.conf.d/20-igpu-only.conf
+XSRC=/usr/local/share/macbook-gmux/20-igpu-only.conf
+REPLUG=/usr/local/sbin/radeon-replug
+
+pwr() { echo 80 > $G/selected_port; od -An -tx1 -N1 $G/selected_port_data | tr -d ' '; }
+display_now() { if [ -e $S ] && grep -q '^.:DIS:+' $S; then echo radeon; else echo intel; fi; }
+display_next() { [ "$(od -An -tx1 -j4 -N1 $NV | tr -d ' ')" = 01 ] && echo intel || echo radeon; }
+state() {
+  if [ "$(display_now)" = radeon ]; then echo display
+  elif [ -e /sys/bus/pci/devices/0000:01:00.0 ] && [ -e $R ]; then echo on
+  elif [ "$(pwr)" = 00 ]; then echo off
+  else echo powered; fi          # powered but no driver (e.g. right after resume from hibernation)
+}
+set_nvram() {  # $1 = 00 (dGPU drives the panel) | 01 (iGPU drives the panel)
+  chattr -i $NV 2>/dev/null      # efivarfs marks variables immutable: without this the write fails with EPERM
+  printf "\x07\x00\x00\x80\x$1\x00\x00\x00" > $NV 2>/dev/null || printf "\x07\x00\x00\x00\x$1\x00\x00\x00" > $NV
+}
+
+case "${1:-status}" in
+  status) state;;
+  on)  case "$(state)" in display|on) echo "already on: $(state)"; exit 0;; esac
+       $REPLUG on >/dev/null; echo "$(state)";;
+  off) [ "$(state)" = display ] && { echo "the Radeon drives the panel: run 'radeon display intel' and reboot" >&2; exit 1; }
+       if [ -e $R ] && fuser -s "$(readlink -f $R)" 2>/dev/null; then
+         echo "the Radeon is in use, not powering it off:" >&2; fuser -v "$(readlink -f $R)" >&2; exit 1; fi
+       $REPLUG off >/dev/null; echo "$(state)";;
+  display)
+       case "${2:-}" in
+         intel)  set_nvram 01; install -m644 $XSRC $XCONF; echo "next boot: intel (now: $(display_now))";;
+         radeon) set_nvram 00; rm -f $XCONF;              echo "next boot: radeon (now: $(display_now))";;
+         "")     echo "now: $(display_now)"; echo "next boot: $(display_next)";;
+         *)      echo "usage: radeon display [intel|radeon]" >&2; exit 1;;
+       esac;;
+  *)   echo "usage: radeon status|on|off|display [intel|radeon]" >&2; exit 1;;
+esac

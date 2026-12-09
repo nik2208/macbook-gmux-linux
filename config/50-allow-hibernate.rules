@@ -1,0 +1,9 @@
+// Ubuntu/Mint disable hibernation for every user (com.ubuntu.desktop.rules). Re-enable it for local active sessions.
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.freedesktop.login1.hibernate" ||
+         action.id == "org.freedesktop.login1.hibernate-multiple-sessions" ||
+         action.id == "org.freedesktop.upower.hibernate") &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

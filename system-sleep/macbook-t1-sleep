@@ -1,0 +1,26 @@
+#!/bin/sh
+# systemd-sleep hook for the 15" T1 MacBook Pro (MacBookPro13,3 / 14,3). Install in /usr/lib/systemd/system-sleep/.
+#
+# every sleep:
+#   - re-disable Wi-Fi/USB wakeup sources: brcmfmac re-initialises on every resume and re-enables its own
+#     wakeup, which wakes the machine from S3 after ~1 minute;
+#   - unload thunderbolt, otherwise the controllers go to a sleep nothing wakes them from (USB-C dead).
+# hibernation only:
+#   - unload brcmfmac: the BCM43602 does not enter D3 at freeze ("Timeout on response for entering D3",
+#     pci_pm_freeze -5) and the image restore is aborted;
+#   - unload apple_touchbar/apple_ibridge: after restore the T1 re-enumerates on USB and apple_touchbar
+#     registers its input handler twice ("list_add double add") -> corrupted input list, Touch Bar,
+#     keyboard, mouse and audio jack detection die until reboot;
+#   - after resume the firmware powers the dGPU again: cut its power if no driver owns it.
+case "$1" in
+  pre)  /usr/local/sbin/mac-wakeup-sources
+        case "$2" in hibernate|hybrid-sleep|suspend-then-hibernate)
+          modprobe -r brcmfmac_wcc brcmfmac 2>/dev/null || logger -t macbook-t1 "brcmfmac busy, not unloaded"
+          modprobe -r apple_touchbar apple_ibridge 2>/dev/null || logger -t macbook-t1 "touchbar busy, not unloaded" ;;
+        esac
+        modprobe -r thunderbolt 2>/dev/null || logger -t macbook-t1 "thunderbolt busy, not unloaded" ;;
+  post) modprobe thunderbolt
+        [ -e /sys/bus/pci/devices/0000:01:00.0 ] || /usr/local/sbin/radeon-replug off >/dev/null 2>&1
+        case "$2" in hibernate|hybrid-sleep|suspend-then-hibernate)
+          modprobe brcmfmac; modprobe apple_ibridge; modprobe apple_touchbar ;; esac ;;
+esac

@@ -1,0 +1,13 @@
+[Unit]
+Description=Power off the Radeon at boot when the panel is on the iGPU (power it on with: radeon on)
+After=systemd-modules-load.service sys-kernel-debug.mount
+Before=display-manager.service
+ConditionPathExists=/sys/kernel/debug/vgaswitcheroo/switch
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'S=/sys/kernel/debug/vgaswitcheroo/switch; for i in $(seq 1 20); do grep -q "^.:IGD:+" $S && break; sleep 0.5; done; grep -q "^.:IGD:+" $S && /usr/local/sbin/radeon-replug off; true'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,33 @@
+#!/bin/bash
+# radeon-replug on|off — hot power-cycle of the dGPU on apple-gmux MacBook Pros.
+#   off: remove the PCI functions (amdgpu unbinds while the GPU is healthy), then cut power via the gmux.
+#   on : gmux power-cycle, wait for the link, rescan the PCIe bridge -> amdgpu probes and POSTs from scratch.
+# gmux register 0x50 (decimal 80) = discrete power: 1,0 = off; 1,3 = on (same sequence as apple-gmux.c).
+# Uses the apple_gmux debugfs interface (selected_port / selected_port_data).
+G=/sys/kernel/debug/apple_gmux
+LOG=/var/log/radeon-replug.log
+gw() { echo "$1" > $G/selected_port; printf "\\x$(printf %02x "$2")" > $G/selected_port_data; }
+gr() { echo "$1" > $G/selected_port; od -An -tx1 -N1 $G/selected_port_data | tr -d ' '; }
+log() { echo "$(date +%T) $*" | tee -a $LOG; }
+
+remove_dgpu() {
+  for f in 0000:01:00.1 0000:01:00.0; do
+    [ -e /sys/bus/pci/devices/$f ] && { log "remove $f"; echo 1 > /sys/bus/pci/devices/$f/remove; }
+  done
+}
+
+case "$1" in
+  off)
+    remove_dgpu
+    log "gmux power off"; gw 80 1; gw 80 0; sleep 1
+    log "power reg = $(gr 80)";;
+  on)
+    remove_dgpu
+    log "gmux power cycle"; gw 80 1; gw 80 0; sleep 2
+    gw 80 1; gw 80 3; sleep 3
+    log "power reg = $(gr 80); rescan bridge 00:01.0"
+    echo 1 > /sys/bus/pci/devices/0000:00:01.0/rescan
+    for i in $(seq 1 40); do [ -e /dev/dri/by-path/pci-0000:01:00.0-render ] && break; sleep 0.5; done
+    if [ -e /dev/dri/by-path/pci-0000:01:00.0-render ]; then log "Radeon ready"; else log "Radeon NOT ready"; fi;;
+  *) echo "usage: $0 on|off"; exit 1;;
+esac
