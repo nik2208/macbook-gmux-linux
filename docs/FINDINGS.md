@@ -34,6 +34,15 @@ gmux 4.0.29 (indexed), firmware 529.120.1.0.0.
     amdgpu probes from scratch: `Fetched VBIOS from VFCT` … `GPU posting now...`. Three on/off cycles in a row with
     Vulkan rendering in between, no errors.
 
+- **Powering off right after powering on deadlocks (fixed):** if the HDMI audio function `01:00.1` is removed while
+  `snd_hda_intel` is still probing it, `azx_remove` waits forever (`INFO: task radeon-replug blocked for more than
+  122 seconds`, `azx_remove` / `pci_stop_and_remove_bus_device_locked` in the trace); only a reboot recovers.
+  The same race left a stale `polaris11` node in the KFD topology (`/sys/class/kfd/kfd/topology/nodes`), after which
+  `open("/dev/kfd")` fails with `EINVAL` for every ROCm program until reboot (Vulkan is unaffected).
+  `radeon-replug` now rescans with `drivers_autoprobe` off, binds only `01:00.0`, leaves the audio function without
+  a driver (`driver_override=none`: the external ports are dead with the panel on the iGPU anyway), waits for
+  `udevadm settle` before any removal and serializes runs with a lock.
+
 ## 3. `deep` suspend woke up after ~1 minute
 
 - **Log:** `PM: suspend entry (deep)`, `PM: suspend exit` ~73 s later without user input.

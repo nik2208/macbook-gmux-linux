@@ -4,14 +4,24 @@
 #   on : gmux power-cycle, wait for the link, rescan the PCIe bridge -> amdgpu probes and POSTs from scratch.
 # gmux register 0x50 (decimal 80) = discrete power: 1,0 = off; 1,3 = on (same sequence as apple-gmux.c).
 # Uses the apple_gmux debugfs interface (selected_port / selected_port_data).
+#
+# The dGPU's HDMI audio function (01:00.1) is left without a driver after "on": with the panel on the iGPU the
+# external ports are dead anyway, and removing it while snd_hda_intel is still probing it deadlocks
+# (azx_remove waits forever, task stuck in D state, reboot needed). Every run is serialized with a lock.
 G=/sys/kernel/debug/apple_gmux
 LOG=/var/log/radeon-replug.log
+DGPU=0000:01:00.0
+AUDIO=0000:01:00.1
 gw() { echo "$1" > $G/selected_port; printf "\\x$(printf %02x "$2")" > $G/selected_port_data; }
 gr() { echo "$1" > $G/selected_port; od -An -tx1 -N1 $G/selected_port_data | tr -d ' '; }
 log() { echo "$(date +%T) $*" | tee -a $LOG; }
 
+exec 9>/run/radeon-replug.lock
+flock -w 120 9 || { log "another radeon-replug is still running"; exit 1; }
+
 remove_dgpu() {
-  for f in 0000:01:00.1 0000:01:00.0; do
+  udevadm settle -t 30 2>/dev/null   # never remove a function whose driver is still probing
+  for f in $AUDIO $DGPU; do
     [ -e /sys/bus/pci/devices/$f ] && { log "remove $f"; echo 1 > /sys/bus/pci/devices/$f/remove; }
   done
 }
@@ -25,9 +35,15 @@ case "$1" in
     remove_dgpu
     log "gmux power cycle"; gw 80 1; gw 80 0; sleep 2
     gw 80 1; gw 80 3; sleep 3
-    log "power reg = $(gr 80); rescan bridge 00:01.0"
+    log "power reg = $(gr 80); rescan bridge 00:01.0 (autoprobe off)"
+    trap 'echo 1 > /sys/bus/pci/drivers_autoprobe' EXIT
+    echo 0 > /sys/bus/pci/drivers_autoprobe
     echo 1 > /sys/bus/pci/devices/0000:00:01.0/rescan
-    for i in $(seq 1 40); do [ -e /dev/dri/by-path/pci-0000:01:00.0-render ] && break; sleep 0.5; done
-    if [ -e /dev/dri/by-path/pci-0000:01:00.0-render ]; then log "Radeon ready"; else log "Radeon NOT ready"; fi;;
+    echo 1 > /sys/bus/pci/drivers_autoprobe
+    [ -e /sys/bus/pci/devices/$AUDIO ] && echo none > /sys/bus/pci/devices/$AUDIO/driver_override
+    echo $DGPU > /sys/bus/pci/drivers_probe
+    for i in $(seq 1 40); do [ -e /dev/dri/by-path/pci-$DGPU-render ] && break; sleep 0.5; done
+    udevadm settle -t 30 2>/dev/null
+    if [ -e /dev/dri/by-path/pci-$DGPU-render ]; then log "Radeon ready"; else log "Radeon NOT ready"; fi;;
   *) echo "usage: $0 on|off"; exit 1;;
 esac
